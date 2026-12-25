@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "football3d"
+version = "1.0.0"
+description = "Physics-constrained 3D reconstruction of football players and ball from six fixed cameras"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Djoud El Hak Belkhir" }]
+dependencies = [
+  "numpy>=1.26", "scipy>=1.11", "pandas>=2.0", "scikit-learn>=1.3", "matplotlib>=3.8", "pillow>=10",
+  "opencv-python>=4.8", "torch>=2.1", "pyyaml>=6", "ultralytics>=8.4", "rtmlib>=0.0.13",
+]
+
+[project.optional-dependencies]
+gpu = ["onnxruntime-gpu"]
+dev = ["pytest>=8", "black>=24"]
+
+[project.scripts]
+football3d = "football3d.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["football3d*"]
+
+[tool.setuptools.package-data]
+football3d = ["assets/*"]
+
+[tool.black]
+line-length = 110
+target-version = ["py310"]
+skip-string-normalization = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

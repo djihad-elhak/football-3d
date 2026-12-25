@@ -1,0 +1,4 @@
+# the ten seconds of the paper; everything else keeps its default (football3d/config.py)
+START: 1000
+N_FRAMES: 250
+OUT_DIR: outputs/issia

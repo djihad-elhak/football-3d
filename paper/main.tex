@@ -1,0 +1,245 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{mathptmx,amsmath,amssymb}
+\usepackage[top=2.1cm,bottom=2.1cm,left=1.75cm,right=1.75cm,columnsep=.75cm]{geometry}
+\usepackage{graphicx,booktabs,microtype,xcolor,tikz,caption,enumitem,titlesec,balance,multirow,bm}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks,allcolors=blue!55!black]{hyperref}\usepackage[capitalise,nameinlink]{cleveref}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\captionsetup{font=small,labelfont=bf,skip=5pt}\setlist{nosep,leftmargin=1.2em}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{.6em}{}\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{.6em}{}
+\titlespacing*{\section}{0pt}{1.1ex plus .3ex}{.5ex}\titlespacing*{\subsection}{0pt}{.9ex plus .2ex}{.35ex}
+\setlength{\textfloatsep}{9pt plus 2pt}\setlength{\dbltextfloatsep}{9pt plus 2pt}\setlength{\bibsep}{.8pt}
+\newcommand{\etal}{et al.}
+\newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\ }
+\input{numbers}
+\title{\vspace{-1.1cm}\bfseries Touch or Bounce? Physics-Constrained 3D Reconstruction of\\ Football Players and Ball from Six Fixed Cameras}
+\author{Djoud El Hak Belkhir\\[1pt]\normalsize Universit\'e Paris-Saclay, France}
+\date{}
+\begin{document}
+\twocolumn[{\maketitle\vspace{-.7cm}
+\centering
+\setlength{\tabcolsep}{1.5pt}
+\begin{tabular}{@{}ccc@{}}
+\includegraphics[width=.331\textwidth]{fig/ta_real.jpg}&\includegraphics[width=.331\textwidth]{fig/tb_real.jpg}&\includegraphics[width=.331\textwidth]{fig/tc_real.jpg}\\[-1pt]
+\includegraphics[width=.331\textwidth]{fig/ta_3d.jpg}&\includegraphics[width=.331\textwidth]{fig/tb_3d.jpg}&\includegraphics[width=.331\textwidth]{fig/tc_3d.jpg}\\[-1pt]
+\small $t=2.16$\,s: volley&\small $t=5.72$\,s: missed block&\small $t=7.84$\,s: interception
+\end{tabular}
+\captionof{figure}{\textbf{Real camera (top) and our reconstruction rendered through the same camera (bottom).} The ball path (yellow) changes only at events that the method explains. In the middle, the ball passes in front of a stretching defender: although it looks like a touch in the image, the path does not bend and no touch is reported.}\label{fig:teaser}
+\vspace{.45cm}}]
+
+\begin{abstract}
+\noindent Reconstructing a football match in 3D is judged by its worst moments: a player who jumps by a metre between two cameras, or a foot that seems to touch a ball that it never met. We present an offline system that turns six fixed, synchronised cameras into articulated 3D players, a 3D ball, and a list of touches and bounces with sub-frame times. It combines three constraints. First, painted lines, players and the ground jointly correct the published cameras. Second, the ball follows gravity between events that are found automatically, and each event is classified as a touch or a bounce. Third, a 30-parameter body model must meet the ball at a touch and avoid it otherwise. We evaluate on a public 10-second clip with protocols that need no motion capture: hidden camera views, ball annotations that no stage uses, a split in time, and a synthetic match. The camera correction matters most: it lowers the median error in hidden views from \hmPub{} to \hmBody{}\,cm and the 90th percentile from \hnPub{} to \hnBody{}\,cm. The ball model leaves the median ball error almost unchanged (\bamedB{}\,cm), but reduces the 90th percentile around events from \banearnS{} to \banearnB{}\,cm. The body model strongly reduces foot sliding and closes the gaps at touches. It lowers the true joint error on synthetic data from \sjOF{} to \sjOB{}\,cm, but on real hidden views the gain is small. We report what does not help as well, and release the code.
+\end{abstract}
+
+\section{Introduction}
+Tracking data has become standard in football analysis, but most public systems describe a match as points on a plan of the pitch~\cite{gsr2024}. A full 3D reconstruction carries much more: how a player strikes the ball, how high it flies, and who touched it last. It can also be viewed from any angle~\cite{rematas2018}. High-quality multi-view capture exists for elite events~\cite{worldpose}, but it relies on dedicated infrastructure.
+
+We ask what can be achieved with six fixed Full-HD cameras, pretrained detectors and free computing resources. Players are about 95 pixels tall, the ball about 11 pixels wide, and at most points of the pitch only two cameras, facing each other, see the action. In this setting, small errors have visible consequences. A calibration error of one metre makes players jump when they pass from one camera pair to the next. A smoothing filter rounds off a kick, so that the ball leaves before the foot arrives. And a ball that merely flies past a player can appear to be touched.
+
+These failures share a cause: cameras, ball and bodies are estimated separately, although the scene ties them together. The same player must stand at the same place in all cameras; a ball in the air must follow gravity; its path can only bend if something touches it; and if a foot touches it, that foot must be there. We turn these facts into constraints. Our contributions are:
+\begin{itemize}
+\item a \textbf{camera correction} that uses painted lines, players and the ground together, and that is validated on data it has never seen (\cref{sec:calib});
+\item an \textbf{event-based ball model} that finds kicks and bounces, with their times between two frames, and separates touches from near misses (\cref{sec:ball});
+\item a \textbf{contact-aware body fit} in which the skin of the player meets the ball at a touch and stays clear of it otherwise (\cref{sec:body});
+\item an \textbf{evaluation without motion capture}, with ablations that show what each part improves, and what it does not (\cref{sec:exp}).
+\end{itemize}
+The individual tools are known; we combine them and measure what each one brings.
+
+\section{Related Work}
+\para{Football in 3D.} Early multi-view work on footballers estimated the pose of single players from a few cameras~\cite{kazemi2013}. Bridgeman \etal~\cite{bridgeman2019} associate 2D poses across views and track 3D skeletons of many players. WorldPose~\cite{worldpose} provides accurate multi-person poses from World Cup stadiums. Rematas \etal~\cite{rematas2018} reconstruct a match from a single video, without the ball. General multi-view methods match people by geometry and appearance~\cite{dong2019}. We use a simple geometric matching and focus on the consistency between cameras, bodies and ball.
+
+\para{Ball trajectories.} Ren \etal~\cite{ren2008} model the ball of a football match from fixed cameras as curve segments with phases such as rolling and flying. Maksai \etal~\cite{maksai2016} track the ball jointly with its interactions with players, under physical constraints, in a mixed integer program; their experiments include the football dataset used here. Recent work is mostly monocular. It exploits the apparent ball size~\cite{vanzandycke2022}, learned lifting~\cite{whereball2025} or a choice of flight models~\cite{grad2026}. Volley3D~\cite{volley3d} anchors volleyball trajectories to the hands of the players. We share the idea that contacts explain the path. Our setting is multi-view, our contacts involve the whole body surface, and the influence goes in both directions: the ball path tells us that a touch happened, and the touch then constrains the body.
+
+\para{Calibration.} Sports cameras are usually calibrated from the lines of the pitch; PnLCalib~\cite{pnlcalib} refines them with points and lines, and was used for the calibration that we start from~\cite{soccernetv3d}. People can also act as calibration targets~\cite{takahashi2018}. We combine both cues, because lines fix the position on the pitch while players link the cameras.
+
+\para{Plausible human motion.} Parametric bodies such as SMPL~\cite{smpl} and constraints on foot contact~\cite{rempe2020,humor} are widely used to obtain plausible motion. We use a light skeleton with a freely licensed mesh~\cite{makehuman}, because the images do not show enough detail to estimate body shape.
+
+\section{Method}
+\input{pipeline}
+\subsection{Overview and notation}
+\Cref{fig:pipeline} shows the system. Camera $c$ has intrinsics $K_c$, rotation $R_c$ and translation $t_c$, and projects a point $X$ to $\pi_c(X)$. The $x$ axis runs along the pitch, $y$ across it and $z$ up, with the origin at the centre spot. We detect people and the ball with YOLO26~\cite{yolo26} at an input size of 1920 pixels, and estimate body and foot keypoints with RTMPose~\cite{rtmpose}, reduced to 19 joints. Hands are not observed reliably; they are extrapolated from the forearms and excluded from all evaluations. The detector often misses the ball, so small, round, bright moving regions are added as weak candidates. False candidates are tolerated, because they rarely agree between two cameras.
+
+\subsection{Correcting the cameras}\label{sec:calib}
+With the published cameras, the same player seen by two \emph{neighbouring} cameras appears at two places \dxPmin{} to \dxPmax{}\,m apart along the pitch. Facing pairs do not show this error, since they look at the same area from both sides. We therefore re-estimate all cameras together. For each camera we optimise eight parameters: rotation (3), centre (3), a common factor of the focal lengths, and a radial distortion coefficient $k_c$. The half length and half width of the pitch are also free, which gives 50 unknowns $\theta$. We minimise
+\begin{equation}
+E(\theta)=E_\text{lines}+\lambda_p E_\text{players}+\lambda_g E_\text{ground}+E_\text{prior}.\label{eq:calib}
+\end{equation}
+$E_\text{lines}$ projects points of the pitch markings into a distance map of the detected white lines; the distances are capped at 25, 12, 6 and then 4 pixels, from coarse to fine. $E_\text{players}$ takes pairs of detections of the same player in two cameras, triangulates eight stable joints, and measures the reprojection error. $E_\text{ground}$ states that the lower ankle of a player is close to the grass, and that two neighbouring cameras give the same position. $E_\text{prior}$ keeps the solution near the published cameras. All terms use a robust loss, and every pair of cameras contributes a similar number of examples, since otherwise the central pair dominates. Distortion is modelled as
+\begin{equation}
+u=\tilde u-k_c\,(\tilde u-u_0)\,\min\!\left(\lVert\tilde u-u_0\rVert^2/\rho^2,\,4\right),
+\end{equation}
+where $\tilde u$ is the observed pixel, $u_0$ the image centre and $\rho=1100$ pixels. A new solution is accepted only if it matches at least 97\% as many players between cameras as before.
+
+\subsection{Players: matching, tracking, free joints}
+In every frame, detections are grouped across cameras by an assignment~\cite{kuhn1955} on their ground positions. Facing cameras are precise along the pitch but not across it, because a lifted foot moves the ground position towards the far side; the distance therefore weights $x$ by 1.25 and $y$ by 0.62. A different kit colour costs one metre. Joints are triangulated, with a test for exchanged left and right limbs, and linked over time. A first optimisation of all 3D joints combines reprojection, constant limb lengths, smooth motion and foot contact. We call its result \emph{free joints}; it is the baseline of our body model.
+
+\subsection{Ball: flight, touch or bounce}\label{sec:ball}
+\para{Chain.} Every pair of candidates from two cameras yields a possible 3D ball. Dynamic programming selects the best chain, with a limit on the speed. This chain is noisy and has gaps.
+
+\para{Events.} We then assume that the ball either flies or rolls between \emph{events} $e_0<\dots<e_n$ and that its path is simple in between. The events minimise
+\begin{equation}
+\sum_{i=0}^{n-1}\min_{m\in\{\text{fly},\text{roll}\}}C_m(e_i,e_{i+1})+\lambda n,\label{eq:dp}
+\end{equation}
+where $C_\text{fly}$ is the robust residual of a parabola with known gravity, $C_\text{roll}$ that of a straight line at the height of the ball radius, and $\lambda=9$ penalises each new event. Dynamic programming finds the best set of events for segments of up to 2.4\,s.
+
+\para{Refinement.} The final path is fitted to the \emph{image} positions of the ball in all cameras. Its parameters are the time $\tau_i$ and position $p_i$ of every event, and the shape of every segment. With $s=t-\tau_i$ and $T=\tau_{i+1}-\tau_i$,
+\begin{equation}
+b(t)=p_i+\tfrac{s}{T}(p_{i+1}-p_i)+s(T-s)\bigl[a_i+(s-\tfrac{T}{2})\,d_i\bigr].\label{eq:path}
+\end{equation}
+The vertical part of $a_i$ stays close to $g/2$ in flight and to zero when rolling; $d_i$ lets the curvature change, which approximates air drag in long flights. The path is continuous, while its velocity may jump at an event. Because $\tau_i$ is a real number, a kick can take place between two frames.
+
+\para{Meaning.} An event in the air with no body within 0.8\,m has no physical cause: it is removed and the path is fitted again. The remaining events are classified. A \emph{bounce} happens near the ground, turns a falling ball upwards, and changes its horizontal velocity by less than 3\,m/s or has no body nearby. All other events with a body nearby are \emph{touches}. If several players are close, we prefer the one from whom the ball moves away. Distance alone therefore never creates a touch: \emph{the path must also change}.
+
+\subsection{Bodies that meet the ball}\label{sec:body}
+Each player has a skeleton with 30 parameters per frame (position, orientation, spine, head, shoulders, elbows, hips, knees and ankles), one global scale, and a skinned mesh of 12{,}875 vertices~\cite{makehuman}. For all players and frames together we minimise, with Adam~\cite{adam},
+\begin{equation}
+E=E_\text{img}+E_\text{pose}+E_\text{smooth}+E_\text{ground}+E_\text{plant}+E_\text{ball}.
+\end{equation}
+$E_\text{img}$ is a robust reprojection error in all views, scaled by the size of the player in the image. $E_\text{pose}$ contains joint limits and a prior that depends on the running speed; $E_\text{smooth}$ penalises accelerations. $E_\text{ground}$ keeps the soles above the grass and at least one of them close to it at low speed. $E_\text{plant}$ detects planted feet once and then holds each of them at a fixed point.
+
+\para{Ball contact.} Let a touch happen at time $\tau$ with ball centre $b$. We search the skin of the player, without the arms, for the point $v$ closest to $b$ in the current pose, and add
+\begin{equation}
+E_\text{touch}=w\bigl(\lVert v(\tau)-b\rVert-r\bigr)^2,
+\end{equation}
+where $r$ is the ball radius plus 5\,mm, and $v(\tau)$ is interpolated between the two neighbouring frames. At all other times, joints are pushed out of the ball. The rest of the energy distributes the correction over the body and over time, so the foot is not simply moved to the ball.
+
+\para{Where does the detector place a joint?} A keypoint network and a skeleton do not define joints in the same way. We measured the systematic offset between them on this clip, relative to each body part (for example 8\,cm for the neck), and moved the joint definitions accordingly. Eleven such offsets are shared by all players.
+
+\begin{figure*}[t]
+\centering\setlength{\tabcolsep}{1.2pt}\small
+\begin{tabular}{@{}cccccc@{\hskip 6pt}c@{}}
+\includegraphics[width=.138\textwidth]{fig/k1_real.jpg}&\includegraphics[width=.138\textwidth]{fig/k2_real.jpg}&\includegraphics[width=.138\textwidth]{fig/k3_real.jpg}&\includegraphics[width=.138\textwidth]{fig/k4_real.jpg}&\includegraphics[width=.138\textwidth]{fig/k5_real.jpg}&\includegraphics[width=.138\textwidth]{fig/k6_real.jpg}&\includegraphics[width=.138\textwidth]{fig/k7_real.jpg}\\[-1pt]
+\includegraphics[width=.138\textwidth]{fig/k1_3d.jpg}&\includegraphics[width=.138\textwidth]{fig/k2_3d.jpg}&\includegraphics[width=.138\textwidth]{fig/k3_3d.jpg}&\includegraphics[width=.138\textwidth]{fig/k4_3d.jpg}&\includegraphics[width=.138\textwidth]{fig/k5_3d.jpg}&\includegraphics[width=.138\textwidth]{fig/k6_3d.jpg}&\includegraphics[width=.138\textwidth]{fig/k7_3d.jpg}\\[-1pt]
+0.73\,s, player 14&1.61\,s, player 9&2.17\,s, player 9&4.40\,s, player 6&5.63\,s, player 6&7.81\,s, player 12&5.72\,s, \emph{no touch}
+\end{tabular}
+\caption{\textbf{All \ntouch{} reported touches, and one near miss.} Top: real camera. Bottom: our model through the same camera, at the frame nearest to the event. At 0.73\,s two opponents reach the ball together; the images do not tell who played it, and our choice of player 14 rests on the direction of the ball. In the last column the closest joint stays 1.25\,m from the ball centre although both overlap in the image.}\label{fig:touches}
+\end{figure*}
+
+\section{Experiments}\label{sec:exp}
+\subsection{Data and protocol}
+\para{Real match.} We use the ISSIA sequences~\cite{dorazio2009}: six static cameras at 25 frames per second, three on each side of the pitch (\cref{fig:cameras}). Calibration and ball annotations come from SoccerNet-v3D~\cite{soccernetv3d}. We reconstruct frames 1000--1249, that is 10 seconds with 22 players and three officials. \textbf{All results on real bodies and ball paths come from this single clip}; the calibration is also tested on the rest of the sequence.
+
+\para{Synthetic match.} Real footage has no reference for 3D poses. We therefore rendered a simulated six-camera sequence of 150 frames with 23 people, using the published camera geometry with small random rotations, sensor noise and blur. It passes through the same pipeline, but with small (\emph{nano}) YOLO26 models for people and for poses. The flight of the simulated ball does not follow our flight model exactly. Its bodies come from the same family of skeletons as our model, so it tests the geometry more than the realism of poses.
+
+\para{Hidden views.} For each person, blocks of five frames of one camera are hidden at random. The hidden detections are removed \emph{before} matching, tracking and triangulation. We then project the reconstruction into the hidden camera and convert the distance to the 2D detection into centimetres at the depth of the player. We pool three random draws (\hviews{} hidden views). The reference is a detection, not a true position, so this error includes the noise of the detector. Left and right are exchanged when this lowers the error of a view, because the detector sometimes confuses them; we give the strict numbers too. The stored camera correction was computed with all views, so \cref{sec:expcalib} tests it separately.
+
+\para{Uncertainty.} Intervals are 95\% bootstrap intervals, resampled over people for poses and over blocks of 50 frames for the ball annotations. Differences between two methods use the same resampled examples for both.
+
+\begin{figure}[t]\centering\includegraphics[width=.80\columnwidth]{fig/cameras.pdf}
+\caption{\textbf{Cameras and visible ground.} Most of the pitch is seen by one facing pair only. Overlaps between neighbours are narrow. The distance of the cameras to the pitch is shortened in this drawing.}\label{fig:cameras}\end{figure}
+
+\begin{figure*}[t]\centering\includegraphics[width=.95\textwidth]{fig/calibration.pdf}
+\caption{\textbf{The correction on unseen data.} (a) Reprojection error of the annotated ball, triangulated from two cameras, for \cbN{} pairs of views outside the reconstructed clip. (b) Distance along the pitch between the positions that two neighbouring cameras give to the same player. The cameras are corrected on the first half of the clip and measured on the second. Bars are absolute values of the median offset; the number of pairs is small.}\label{fig:calibration}\end{figure*}
+
+\subsection{Does the camera correction generalise?}\label{sec:expcalib}
+\para{Unseen ball annotations.} The solver uses lines and players, never the ball. The annotated ball outside our clip is therefore an independent test. The 90th percentile of the reprojection error falls from \cbnP{} to \cbnO{} px (difference \dCalN{} px, interval \dCalNci{}), see \cref{fig:calibration}a. The median falls from \cbmP{} to \cbmO{} px, but the interval of this difference, \dCalMci{} px, includes zero. \Cref{tab:calib} shows that the gain is not uniform. The facing pairs 1--2 and 3--4 and the neighbours 3--5 improve, but the pairs 5--6 and 1--3 get \emph{worse} in the median. Few players of our clip stand at the left end of the pitch, so cameras 5 and 6 are weakly constrained.
+
+\para{Split in time.} We also solved the cameras on the first half of the clip only (\cvTr{} pairs of detections) and measured the second half (\cvN{} pairs). The median error of neck and pelvis falls from \cvmP{} to \cvmF{} px. The residual on the painted lines does not improve (\lineP{} and \lineO{} px, capped at 12 px): the players, not the lines, reveal the disagreement between the cameras. The offset between neighbouring cameras falls from \dxPmin{}--\dxPmax{}\,m to \dxFmin{}--\dxFmax{}\,m (\cref{fig:calibration}b).
+
+\para{Pitch size.} The solution gives a pitch of \len{}\,$\times$\,\wid{}\,m (\hlF{}\,$\times$\,\hwF{}\,m from the half clip). We have no survey to confirm it.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+&&\multicolumn{2}{c}{median (px)}&\multicolumn{2}{c}{90th pct.\ (px)}\\\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Cameras&$n$&publ.&ours&publ.&ours\\\midrule
+\csname @@input\endcsname tab_calib \bottomrule\end{tabular}
+\caption{\textbf{Reprojection error of the annotated ball outside the clip.} The last row also contains the few pairs that are not listed. The large 90th percentile of cameras 1--2 is the same for both calibrations and comes from inconsistent annotations.}\label{tab:calib}\end{table}
+
+\subsection{Hidden views}
+\Cref{tab:hidden} and \cref{fig:hidden} give our main result on poses. \textbf{The cameras matter most}: with the same body model, the correction lowers the median error from \hmPub{} to \hmBody{}\,cm and the 90th percentile from \hnPub{} to \hnBody{}\,cm. It also reduces the number of tracks from \tracksP{} to \tracksO{}, which is the true number of people, and every person is then present in every frame.
+
+The body model itself changes little: compared with free joints, the median moves from \hmFree{} to \hmBody{}\,cm, which is not significant (paired interval \dBodyMci{}\,cm), and the 90th percentile from \hnFree{} to \hnBody{}\,cm (\dBodyNci{}). On the views that are used for fitting, free joints are even closer to the detections (\fitFree{} against \fitBody{}\,cm), as expected from a model with more freedom. The joint offsets of \cref{sec:body} bring \hmNoOff{} down to \hmBody{}\,cm (\dOffMci{}); without them, the body model would be less accurate than free joints. The offsets were measured on this same clip, so their benefit on other footage is not proven (see also \cref{sec:sim}). With strict left and right labels, the median is \hsBody{}\,cm and the 90th percentile \htBody{}\,cm.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}llcccc@{}}\toprule
+&&\multicolumn{2}{c}{all joints (cm)}&\multicolumn{2}{c}{ankles, toes (cm)}\\\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Cameras&Pose&median&90th&median&90th\\\midrule
+published&free joints&\hmPubFree&\hnPubFree&\hlPubFree&\hkPubFree\\
+published&body model&\hmPub&\hnPub&\hlPub&\hkPub\\
+corrected&free joints&\hmFree&\hnFree&\textbf{\hlFree}&\hkFree\\
+corrected&body, no offsets&\hmNoOff&\hnNoOff&\hlNoOff&\hkNoOff\\
+corrected&body model&\textbf{\hmBody}&\textbf{\hnBody}&\hlBody&\textbf{\hkBody}\\\bottomrule
+\end{tabular}
+\caption{\textbf{Error in hidden views}, pooled over three draws. 95\% intervals of the medians: published \hciPub{}, free joints \hciFree{}, body model \hciBody{}. In \hmiss{}\% of the hidden views (\hmissP{}\% with the published cameras) the person was not reconstructed from the remaining cameras; they are not included.}\label{tab:hidden}\end{table}
+
+\begin{figure*}[t]\centering\includegraphics[width=.95\textwidth]{fig/hidden.pdf}
+\caption{\textbf{Hidden views.} (a) Cumulative error over all joints. The camera correction explains nearly all of the gain. (b) Extremities are the hardest: wrists and toes have the largest errors. Bars show the quartiles.}\label{fig:hidden}\end{figure*}
+
+\subsection{What does the body model bring?}
+On real footage, its clearest benefit is plausibility (\cref{tab:plaus}). Planted feet slide at \slideBody{}\,cm/s instead of \slideNoLock{}\,cm/s without $E_\text{plant}$, and the typical joint acceleration is lower than for free joints. At the \ntouch{} touches, the skin ends within \gapMaxBody{}\,cm of the ball surface; without $E_\text{ball}$ the gap reaches \gapMaxNoContact{}\,cm. This last result shows that the constraint is satisfied, not that the true contact point was found. In one hidden-view draw, removing $E_\text{plant}$ or $E_\text{ball}$ leaves the error practically unchanged (medians \hmNoLock{} and \hmNoContact{} against \hmBodyA{}\,cm), so these terms do not trade accuracy for appearance.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}\toprule
+&foot slide&accel.&\multicolumn{2}{c}{gap at touches (cm)}\\\cmidrule(l){4-5}
+&(cm/s)&(m/s$^2$)&median&max\\\midrule
+free joints&--&\accFree&--&--\\
+body, no $E_\text{plant}$&\slideNoLock&--&--&--\\
+body, no $E_\text{ball}$&--&--&\gapMedNoContact&\gapMaxNoContact\\
+full model&\textbf{\slideBody}&\textbf{\accBody}&\textbf{\gapMedBody}&\textbf{\gapMaxBody}\\\bottomrule
+\end{tabular}
+\caption{\textbf{Plausibility.} Foot slide is measured at the front of planted feet (\nplants{} plants). Free joints have no soles and no skin. Acceleration is the median over all joints.}\label{tab:plaus}\end{table}
+
+\begin{figure*}[t]\centering\includegraphics[width=.97\textwidth]{fig/ball.pdf}
+\caption{\textbf{The ball over ten seconds.} Top: height, with the triangulated annotations, \ntouch{} touches and \nbounce{} bounces. The annotations are used for evaluation only. Bottom: speed. Kicks are instantaneous in our model, whereas a smoothing filter starts to accelerate the ball before the foot arrives.}\label{fig:ball}\end{figure*}
+
+\subsection{Ball}
+We compare the path with the annotated ball, triangulated with the corrected cameras. Of \nannot{} annotated frames in the clip, \nbad{} are discarded because the two annotations contradict each other by more than 25 pixels. The baselines are the chain with linear interpolation, and the same chain after a Savitzky--Golay filter~\cite{savgol} of seven frames.
+
+\Cref{tab:ball} shows that the median error is almost the same for all three (ours against the filter: \dBallMci{}\,cm). Where many good observations exist, physics adds little. The difference lies in the difficult moments. Within three frames of an event found by our method, the 90th percentile drops from \banearnS{} to \banearnB{}\,cm (difference \dBallN{}\,cm, interval \dBallNci{} when events are resampled), and on frames in which the chain has no observation, the median drops from \baobsS{} to \baobsB{}\,cm. The remaining errors are largest at the top of the 5\,m high flight, near the image borders of two camera pairs.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}lcccccc@{}}\toprule
+&\multicolumn{2}{c}{all ($n{=}\ban$)}&\multicolumn{2}{c}{near events ($\bannear$)}&\multicolumn{2}{c}{unobs.\ ($\banobs$)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+&med.&90th&med.&90th&med.&90th\\\midrule
+chain&\bamedC&\baninetyC&\banearmC&\banearnC&--&--\\
+smoothing filter&\bamedS&\baninetyS&\banearmS&\banearnS&\baobsS&\baobnS\\
+ours&\textbf{\bamedB}&\textbf{\baninetyB}&\textbf{\banearmB}&\textbf{\banearnB}&\textbf{\baobsB}&\textbf{\baobnB}\\\bottomrule
+\end{tabular}
+\caption{\textbf{3D ball error (cm)} against triangulated annotations. \emph{Near events}: within three frames of a touch or bounce. \emph{Unobs.}: no candidate of the chain in this frame.}\label{tab:ball}\end{table}
+
+\para{Touches.} The method reports \ntouch{} touches and \nbounce{} bounces (\cref{fig:ball}). We compared each touch with the images (\cref{fig:touches}): all are consistent with the footage, with the ambiguity at 0.73\,s noted above. This is a visual check, not a benchmark, and we did not annotate touches exhaustively, so we cannot state a recall on real data; \cref{sec:sim} gives an exact test on synthetic data. For comparison, we applied the usual proximity rule, which declares a contact when a joint comes closer to the smoothed ball than a threshold. Between 0.25 and 0.40\,m it finds three of the \ntouch{} touches and adds one contact; at 0.50\,m it finds four and adds three. No threshold separates touches from passing balls, because the joints and the ball are each uncertain by about ten centimetres. A change of the path is a much clearer signal. It is not sufficient alone either: if events without a physical cause are not removed (\cref{sec:ball}), the method reports \ntouchNoPrune{} touches, and two of them, by players 4 and 15, are not supported by the footage.
+
+\subsection{Synthetic match}\label{sec:sim}
+Here the exact cameras, joints, ball and contacts are known (\cref{tab:sim}).
+
+\para{Cameras.} The correction brings the cameras from \scP{} to \scO{} px of the truth (median over points of the visible pitch), and the joints from \sjPB{} to \sjOB{}\,cm. This confirms the order of importance found on real data.
+
+\para{Bodies.} The body model lowers the mean joint error from \sjOF{} to \sjOB{}\,cm and the 90th percentile from \sqOF{} to \sqOB{}\,cm. Hidden views show a much smaller gain. Two reasons are plausible: errors along the viewing direction are invisible in an image, and the synthetic bodies resemble our model, which favours it. The joint offsets of \cref{sec:body} do \emph{not} transfer: without them the error is lower, \sjNB{}\,cm. They were measured for the pose network of the real experiment, whereas the synthetic images were processed by a different, smaller one. Such offsets belong to a detector and must be measured again when it changes.
+
+\para{Touches.} The simulation contains \stouch{} contacts between ball and players: three kicks and two receptions. The method finds all of them, assigns each to the right player, with time errors of at most \stime{}\,s, and reports no false touch. After the ball enters the goal it is no longer reconstructed, so the path covers \scover{}\% of the frames.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lccccc@{}}\toprule
+&cameras&\multicolumn{2}{c}{joints, mean (cm)}&\multicolumn{2}{c}{ball (cm)}\\\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Cameras&(px)&free&body&med.&90th\\\midrule
+nominal&\scP&\sjPF&\sjPB&\sbP&\sbnP\\
+corrected&\textbf{\scO}&\sjOF&\sjOB&\textbf{\sbO}&\textbf{\sbnO}\\
+corrected, no offsets&\textbf{\scO}&\sjOF&\textbf{\sjNB}&\textbf{\sbO}&\textbf{\sbnO}\\\bottomrule
+\end{tabular}
+\caption{\textbf{Synthetic match}, 150 frames; all 23 people are reconstructed in every frame. Joint errors are mean distances without any alignment, hands excluded.}\label{tab:sim}\end{table}
+
+\subsection{Output and cost}
+\begin{figure}[t]\centering\includegraphics[width=.84\columnwidth]{fig/tracks.pdf}
+\caption{\textbf{Ten seconds seen from above.} Dots mark the final positions. From these tracks we derive distances, speeds, passes and possession.}\label{fig:tracks}\end{figure}
+The reconstruction directly yields match statistics (\cref{fig:tracks}): distance and speed per player, passes with their speed and result, and possession based on the last touch. The hardest kick reaches \kickspeed{}\,km/h. On a free Kaggle session with a Tesla T4, detection takes 0.49\,s and pose estimation 0.28\,s per image, or about 19 minutes for the 1{,}500 images of the clip. The body fit takes 2.4 minutes on the processor and rendering three videos 3.4 minutes. The system is therefore far from real time.
+
+\section{Limitations}
+\begin{itemize}
+\item \textbf{One short clip.} Bodies and ball paths are evaluated on 10 seconds of one match. Thresholds were chosen while looking at this clip, so our numbers may be optimistic. A test on other matches is the most important next step.
+\item \textbf{No true 3D poses.} Hidden views measure agreement with a detector. An error that is common to all views stays invisible.
+\item \textbf{Camera solver.} The solution depends on the quality of the line map. On full-resolution images from another run, the solver stopped in a poor solution, which the acceptance test rejected. We therefore store the validated correction for this fixed rig instead of solving it again.
+\item \textbf{Simple contact.} A touch is one instant at one point. Dribbling, headers and hands are not modelled in detail, and the arms are excluded from the contact search.
+\item \textbf{Appearance.} All players share one mesh; kit colours are estimated, but faces, shirt numbers and patterns are not.
+\end{itemize}
+
+\section{Conclusion}
+Six fixed cameras and pretrained detectors are sufficient to reconstruct a football scene in which every player stays present and every bend of the ball path has a cause. The experiments give a clear order of priorities. Consistent cameras bring by far the largest gain in accuracy. Physics helps the ball where it is hardest to observe, and it separates touches from near misses, which proximity cannot do. The body model makes the result plausible; it reduces the true joint error on synthetic data, but we could not show a clear gain on real images.
+
+\para{Data and ethics.} The ISSIA sequences are available for non-commercial research~\cite{dorazio2009}. We do not identify any player; numbers in the figures are track numbers.
+
+\para{Use of AI tools.} An AI assistant (Claude, Anthropic) was used extensively to write code, run the experiments and draft this text. The author is responsible for the content.
+
+\para{Code.} The code, the experiment scripts and a notebook for free GPUs accompany this paper.
+
+{\footnotesize\balance\bibliographystyle{unsrtnat}\bibliography{refs}}
+\end{document}

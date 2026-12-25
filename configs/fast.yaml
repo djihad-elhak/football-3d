@@ -1,0 +1,4 @@
+# small models, for a first test on a weak GPU. Accuracy is clearly lower than in the paper.
+N_FRAMES: 60
+DET_MODEL: yolo26m.pt
+OUT_DIR: outputs/fast

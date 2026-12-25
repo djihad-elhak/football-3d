@@ -1,0 +1,13 @@
+\begin{figure*}[t]\centering
+\begin{tikzpicture}[font=\footnotesize,>={Latex[length=4.5pt]},n/.style={draw=black!45,rounded corners=2pt,align=center,minimum height=10.5mm,inner xsep=4pt,inner ysep=3pt,fill=white},m/.style={n,draw=blue!60!black,fill=blue!6,line width=.7pt},l/.style={font=\scriptsize\itshape,text=black!65,align=center}]
+\node[n](v){6 videos\\Full HD, 25 fps};
+\node[n,right=7.5mm of v](d){Detection\\people, ball, joints};
+\node[m,right=7.5mm of d](c){Camera correction\\lines, players,\\ground};
+\node[n,right=7.5mm of c](t){Matching, tracking,\\free 3D joints};
+\node[m,right=7.5mm of t](b){Ball events\\flight, roll,\\touch, bounce};
+\node[m,right=13mm of b](f){Body model\\30 parameters,\\skin};
+\draw[->](v)--(d);\draw[->](d)--(c);\draw[->](c)--(t);\draw[->](t)--(b);\draw[->](b)--node[above,l]{touches}(f);
+\draw[->](t.south)|-++(0,-3.6mm)-|node[pos=.25,below,l]{first pose}(f.south);
+\draw[->](d.north)|-++(0,3.6mm)-|node[pos=.25,above,l]{2D observations are used again by every stage}(f.north);
+\end{tikzpicture}
+\caption{\textbf{Overview.} Our contributions are in blue. The ball needs approximate players to tell a touch from a bounce, and the final players need the touches.}\label{fig:pipeline}\end{figure*}
